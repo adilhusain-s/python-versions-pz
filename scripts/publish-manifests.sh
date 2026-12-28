@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Run only after validation, in the manifest writer's fresh main checkout.
 set -euo pipefail
+target=${MANIFEST_BRANCH:-main}
+if [[ "$target" != main ]]; then
+    [[ "${GITHUB_REPOSITORY:-}" == adilhusain-s/python-versions-pz ]]
+    [[ "$target" == "ci/manifest-probe-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ]]
+    [[ "$(git branch --show-current)" == "$target" ]]
+fi
 git add -- versions-manifest.json 'versions-manifests/*.json'
 if git diff --cached --quiet; then
     echo "Both manifest layers are current." >> "$GITHUB_STEP_SUMMARY"
@@ -14,9 +20,9 @@ git -c user.name='github-actions[bot]' \
     -- versions-manifest.json 'versions-manifests/*.json'
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
-if git push --porcelain origin HEAD:refs/heads/main 2>&1 | tee "$log"; then
+if git push --porcelain origin "HEAD:refs/heads/$target" 2>&1 | tee "$log"; then
     echo "Published manifest commit $(git rev-parse HEAD)." >> "$GITHUB_STEP_SUMMARY"
-elif grep -Eiq 'GH006|GH013|protected branch|changes must be made through a pull request' "$log"; then
+elif [[ "$target" == main ]] && grep -Eiq 'GH006|GH013|protected branch|changes must be made through a pull request' "$log"; then
     # Restore this job's local commit as staged changes for create-pull-request.
     git reset --soft "$base"
     echo "fallback=true" >> "$GITHUB_OUTPUT"

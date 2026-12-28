@@ -1,0 +1,89 @@
+name: Fork manifest integration
+on:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: write
+env:
+  MANIFEST_BRANCH: ci/manifest-probe-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  seed:
+    if: github.repository == 'adilhusain-s/python-versions-pz' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Seed missing metadata on an isolated fork branch
+        run: |
+          git switch -c "$MANIFEST_BRANCH"
+          git rm versions-manifests/3.13.13-ppc64le.json versions-manifests/3.15.0-alpha.{1,2}-*.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("versions-manifest.json")
+          data = json.loads(p.read_text())
+          for entry in data:
+              if entry["version"] in ("3.15.0-alpha.1", "3.15.0-alpha.2"):
+                  entry["files"] = [f for f in entry["files"] if f["arch"] not in ("ppc64le", "s390x")]
+              if entry["version"] == "3.13.13":
+                  entry["files"] = [f for f in entry["files"] if f["arch"] != "ppc64le"]
+          p.write_text(json.dumps(data, indent=2))
+          PY
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -asm 'Simulate missing manifests [skip ci]'
+          git push origin "HEAD:refs/heads/$MANIFEST_BRANCH"
+  writers:
+    needs: seed
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [3.15.0-alpha.1, 3.15.0-alpha.2]
+    concurrency:
+      group: manifest-probe-${{ github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.MANIFEST_BRANCH }}
+      - uses: ./.github/actions/inventory
+      - name: Restore a missing release and check that retry is a no-op
+        env:
+          TAG: ${{ matrix.tag }}
+        shell: bash
+        run: |
+          base=$(git rev-parse HEAD)
+          for pass in 1 2; do
+            python .github/scripts/release_inventory.py sync --include "[\"$TAG\"]" --inventory "$RUNNER_TEMP/releases.json" --upstream "$RUNNER_TEMP/upstream.json"
+            python .github/scripts/release_inventory.py check --inventory "$RUNNER_TEMP/releases.json"
+            scripts/publish-manifests.sh
+            git rev-parse HEAD > "$RUNNER_TEMP/pass-$pass"
+          done
+          cmp "$RUNNER_TEMP/pass-1" "$RUNNER_TEMP/pass-2"
+          test "$base" != "$(git rev-parse HEAD)"
+  verify:
+    runs-on: ubuntu-latest
+    needs: writers
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.MANIFEST_BRANCH }}
+          fetch-depth: 4
+      - name: Verify both writes and stable release recovery
+        run: |
+          test "$(git rev-parse HEAD~3)" = "$GITHUB_SHA"
+          test -s versions-manifests/3.13.13-ppc64le.json
+          for tag in 3.15.0-alpha.1 3.15.0-alpha.2; do
+            for arch in s390x ppc64le; do
+              test -s "versions-manifests/$tag-$arch.json"
+              jq -e --arg tag "$tag" --arg arch "$arch" 'any(.[]; .version == $tag and any(.files[]; .arch == $arch))' versions-manifest.json
+            done
+          done
+          git log -3 --oneline >> "$GITHUB_STEP_SUMMARY"
+  cleanup:
+    runs-on: ubuntu-latest
+    if: always() && needs.seed.result == 'success'
+    needs: [seed, writers, verify]
+    steps:
+      - name: Remove only this run's temporary branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$MANIFEST_BRANCH"
