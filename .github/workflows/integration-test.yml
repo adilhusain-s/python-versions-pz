@@ -1,0 +1,45 @@
+name: Fork CI integration suite
+on:
+  workflow_dispatch:
+    inputs:
+      smoke:
+        description: Run only a first failure and its recovery
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: fork-ci-integration
+  cancel-in-progress: false
+jobs:
+  incidents:
+    if: github.repository == 'adilhusain-s/python-versions-pz' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+    env:
+      SUITE: ${{ github.run_id }}${{ github.run_attempt }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify failure, deduplication and recovery
+        shell: bash
+        env:
+          SMOKE: ${{ inputs.smoke }}
+        run: python3 -u .github/scripts/verify-integration.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Clean up only this suite's fixtures
+        if: always()
+        run: python3 .github/scripts/verify-integration.py --cleanup
+  manifests:
+    if: github.repository == 'adilhusain-s/python-versions-pz' && github.ref == 'refs/heads/main' && !inputs.smoke
+    permissions:
+      contents: write
+    uses: ./.github/workflows/manifest-integration.yml
+  architectures:
+    if: github.repository == 'adilhusain-s/python-versions-pz' && github.ref == 'refs/heads/main' && !inputs.smoke
+    uses: ./.github/workflows/architecture-integration.yml
