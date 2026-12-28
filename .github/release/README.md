@@ -37,6 +37,8 @@ version: 3.12.*
 release_types: [stable, beta, rc, alpha]
 ```
 
+[Live integration test instructions](INTEGRATION.md)
+
 ### Running a release
 
 Dispatch **Release Matching Python Tags** on main or change the filter on main. An exact version selects one tag. A missing or empty file selects the latest stable minor series. Dispatch **Release Latest Python Tag** on main for one stable version, optionally overridden by a single upstream version in .github/release/python-tag-override.txt.
@@ -63,10 +65,11 @@ Partial releases follow both paths. Successful binaries can reach the manifest w
 |---|---|---|
 | PYTHON_SERIES | unset | Space-separated stable series such as `3.13 3.14`. Unset reports all upstream stable versions. |
 | AUTO_RELEASE | unset | Only `true` with a nonempty PYTHON_SERIES enables daily builds. Review the dry run first. The maximum is 256 missing builds per run. |
+| NATIVE_RUNNERS | unset | Set to `true` on the fork only when both native Ubuntu runner pools are available. |
 | CI_INCIDENTS | unset | Enabled by default. Set to `false` to disable automatic issue creation, updates and closure. |
 
 Unset AUTO_RELEASE to stop scheduled builds. Manual dispatch and filter pushes remain available. Scheduled publishing excludes prereleases pending [release policy #18](https://github.com/IBM/python-versions-pz/issues/18).
 
 ### PowerShell maintenance
 
-A PowerShell override change on main starts archive generation. Manual generation is also available. Weekly validation and relevant PRs check patches and run the image on all six targets. Shared checks use scripts/powershell-prereqs.sh and fall back to Makefile versions.
+A PowerShell override change on main starts archive generation. Manual generation is also available. Weekly validation and relevant PRs check prerequisites. With native runners enabled, they also run the image on all six targets. Shared checks use scripts/powershell-prereqs.sh and fall back to Makefile versions.

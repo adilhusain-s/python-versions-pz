@@ -11,13 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04-ppc64le
-            arch: ppc64le
-          - os: ubuntu-24.04-s390x
-            arch: s390x
-          - os: ubuntu-latest
-            arch: x64
+        include: ${{ fromJSON(vars.NATIVE_RUNNERS == 'true' && '[{"os":"ubuntu-24.04","arch":"x64"},{"os":"ubuntu-24.04-ppc64le","arch":"ppc64le"},{"os":"ubuntu-24.04-s390x","arch":"s390x"}]' || '[{"os":"ubuntu-24.04","arch":"x64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
@@ -45,3 +39,7 @@ jobs:
           python -c "import ssl; print('SSL available:', ssl.OPENSSL_VERSION)"
           python -c "import ctypes; print('ctypes available:', hasattr(__import__('ctypes'), 'CDLL'))"
           python -c "print('Basic math:', 2 + 2)"
+
+  emulated-samples:
+    if: vars.NATIVE_RUNNERS != 'true' && github.repository == 'adilhusain-s/python-versions-pz'
+    uses: ./.github/workflows/architecture-integration.yml

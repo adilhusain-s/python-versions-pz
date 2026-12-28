@@ -45,6 +45,8 @@ make
 
 ### GitHub Actions Automation
 
+See [live fork integration tests](.github/release/INTEGRATION.md) for the incident, manifest, release and QEMU checks.
+
 [Release automation](.github/release/README.md) compares upstream versions with published native tarballs before starting builds. Latest and matching releases share a pipeline. The daily job reports missing builds by default. Validated architecture files and the root `versions-manifest.json` are committed together on main. Branch protection triggers a PR fallback. CI reports failures in GitHub issues and closes them when the affected job succeeds.
 
 ## License

@@ -31,6 +31,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/inventory
+      - name: Report unavailable native runners
+        if: vars.NATIVE_RUNNERS != 'true'
+        run: echo "Native runners are disabled on this fork. Only discovery and manifest reconciliation will run." >> "$GITHUB_STEP_SUMMARY"
       - id: plan
         shell: bash
         env:
