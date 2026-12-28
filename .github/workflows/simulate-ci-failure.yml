@@ -1,0 +1,88 @@
+name: CI integration probe
+run-name: Probe ${{ inputs.scenario }} / ${{ inputs.suite }}
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        required: true
+        type: string
+      scenario:
+        required: true
+        type: choice
+        options: [compile, upload, recover, cancel, invalid, partial, empty, retry]
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  probe:
+    if: github.repository == 'adilhusain-s/python-versions-pz'
+    name: Integration ${{ inputs.suite }} / ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [ppc64le, s390x]
+    env:
+      MODE: ${{ inputs.scenario }}
+      ARCH: ${{ matrix.arch }}
+      SUITE: ${{ inputs.suite }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify scenario
+        run: '[[ "$SUITE" =~ ^[0-9]{8,20}$ ]]'
+      - name: Simulated compiler failure
+        if: inputs.scenario == 'compile' && matrix.arch == 's390x'
+        run: exit 1
+      - name: Simulated upload failure
+        if: inputs.scenario == 'upload' && matrix.arch == 's390x'
+        run: exit 1
+      - name: Wait for cancellation
+        if: inputs.scenario == 'cancel'
+        run: sleep 180
+      - name: Test transient recovery
+        if: inputs.scenario == 'retry'
+        run: |
+          # shellcheck disable=SC2016
+          scripts/retry-network.sh bash -c 'if ! test -e "$RUNNER_TEMP/retried"; then touch "$RUNNER_TEMP/retried"; echo "connection reset"; exit 7; fi'
+          test -f "$RUNNER_TEMP/retried"
+      - uses: ./.github/actions/inventory
+        if: inputs.scenario == 'invalid' && matrix.arch == 's390x'
+      - name: Detect incorrect architecture metadata
+        if: inputs.scenario == 'invalid' && matrix.arch == 's390x'
+        run: |
+          sed -i 's/"arch": "s390x"/"arch": "ppc64le"/g' versions-manifests/3.13.13-s390x.json
+          python .github/scripts/release_inventory.py check --inventory "$RUNNER_TEMP/releases.json"
+      - name: Fail selected fixture builds
+        if: inputs.scenario == 'empty' || (inputs.scenario == 'partial' && matrix.arch == 's390x')
+        run: exit 1
+      - name: Generate synthetic archive and reports
+        if: inputs.scenario == 'partial'
+        run: |
+          mkdir fixture
+          echo 'CI test data only. No Python interpreter.' > TEST_ONLY
+          stem="python-0.0.0-alpha.$SUITE-linux-24.04-$ARCH"
+          tar -czf "fixture/$stem.tar.gz" TEST_ONLY
+          cd fixture
+          for file in "$stem.sbom.json" "trivy-$stem-vuln.json" "trivy-$stem-secret.json"; do echo '{}' > "$file"; done
+          echo '{"block":false}' > trivy-gate-result.json
+          echo 'Synthetic CI fixture' > trivy-gate.log
+      - uses: actions/upload-artifact@v4
+        if: inputs.scenario == 'partial'
+        with:
+          name: python-tar-0.0.0-alpha.${{ inputs.suite }}-${{ matrix.arch }}-24.04
+          path: fixture/
+          retention-days: 1
+  publish:
+    if: >-
+      !cancelled() && github.repository == 'adilhusain-s/python-versions-pz' &&
+      github.ref == 'refs/heads/main' && (inputs.scenario == 'partial' || inputs.scenario == 'empty')
+    needs: probe
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/reusable-release-python-tar.yml
+    with:
+      tag: 0.0.0-alpha.${{ inputs.suite }}

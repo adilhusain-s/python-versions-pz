@@ -1,18 +1,23 @@
+# syntax=docker/dockerfile:1.6
+
 ARG UBUNTU_VERSION=24.04
 ARG TARGETARCH
-ARG POWERSHELL_VERSION=v7.5.1
+ARG POWERSHELL_VERSION=v7.6.4
 
 # Base stage for reuse
 FROM ubuntu:${UBUNTU_VERSION} AS base
 ENV DEBIAN_FRONTEND=noninteractive
+ENV LANG=C.UTF-8
+ENV LC_ALL=C.UTF-8
 
 RUN apt-get -qq update && \
-    apt-get -qq install -y git curl ca-certificates && \
+    apt-get -qq install -y git curl ca-certificates locales && \
+    locale-gen C.UTF-8 && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # Build libpsl-native using base
 FROM base AS native
-ARG POWERSHELL_NATIVE_VERSION=v7.4.0
+ARG POWERSHELL_NATIVE_VERSION=v700.0.0
 ARG TARGETARCH
 
 RUN apt-get -qq update && \
@@ -28,7 +33,7 @@ RUN git clone https://github.com/PowerShell/PowerShell-Native.git /PowerShell-Na
     git apply /tmp/powershell-native-${POWERSHELL_NATIVE_VERSION}.patch && \
     git submodule update --init && \
     cd src/libpsl-native && \
-    cmake -DCMAKE_BUILD_TYPE=Debug . && \
+    cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Debug . && \
     make && \
     (make test || cat Testing/Temporary/LastTest.log || true)
 
@@ -48,19 +53,21 @@ COPY patch/powershell-gen-${POWERSHELL_VERSION}.tar.gz /tmp/
 COPY update-dotnet-sdk-and-tfm.sh /tmp/
 COPY dotnet-install.py /tmp/
 
-RUN chmod +x /tmp/update-dotnet-sdk-and-tfm.sh && \
+RUN --mount=type=secret,id=github_token,required=false \
+    chmod +x /tmp/update-dotnet-sdk-and-tfm.sh && \
     git clone https://github.com/PowerShell/PowerShell.git /PowerShell && \
     cd /PowerShell && \
     git checkout tags/${POWERSHELL_VERSION} -b ${TARGETARCH}-${POWERSHELL_VERSION} && \
     SDK_VERSION=$(python3 -c "import json; print(json.load(open('global.json'))['sdk']['version'])") && \
-    python3 /tmp/dotnet-install.py --tag $SDK_VERSION && \
+    GITHUB_TOKEN_FILE=/run/secrets/github_token python3 /tmp/dotnet-install.py --tag $SDK_VERSION && \
     ln -s /usr/share/dotnet/dotnet /usr/bin/dotnet && \
     git apply /tmp/powershell.patch && \
     cp /tmp/update-dotnet-sdk-and-tfm.sh . && \
     ./update-dotnet-sdk-and-tfm.sh -g && \
     tar -xzf /tmp/powershell-gen-${POWERSHELL_VERSION}.tar.gz -C .
 
-RUN cd /PowerShell/src/powershell-unix && \
+RUN export NuGetAudit=false && \
+    cd /PowerShell/src/powershell-unix && \
     dotnet restore --source https://api.nuget.org/v3/index.json && \
     dotnet publish . \
       -p:GenerateFullPaths=true \

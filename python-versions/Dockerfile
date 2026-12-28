@@ -2,8 +2,8 @@
 ARG UBUNTU_VERSION=24.04
 ARG BASE_IMAGE=powershell:ubuntu-${UBUNTU_VERSION}
 ARG TARGETARCH
-ARG PYTHON_VERSION=3.13.3
-ARG ACTIONS_PYTHON_VERSIONS=3.13.3-14344076652
+ARG PYTHON_VERSION=3.14.5
+ARG ACTIONS_PYTHON_VERSIONS=3.14.5-25647354415
 ARG TRIVY_VERSION=v0.70.0  # default should match .trivyversion in repo root
 
 # ================= BUILDER STAGE =====================
@@ -14,6 +14,10 @@ ARG TARGETARCH
 ARG PYTHON_VERSION
 ARG ACTIONS_PYTHON_VERSIONS
 ARG TRIVY_VERSION
+ARG FAIL_ON_CRITICAL=1
+ARG FAIL_ON_HIGH=1
+ARG FAIL_ON_MEDIUM=0
+ARG FAIL_ON_SECRET=0
 
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -40,7 +44,7 @@ RUN apt-get -qq update -y && \
     tzdata curl wget gcc g++ make git ca-certificates \
     build-essential libssl-dev libffi-dev zlib1g-dev jq \
     libbz2-dev libreadline-dev libsqlite3-dev liblzma-dev \
-    libncurses-dev libgdbm-dev uuid-dev python3-tk tk-dev && \
+    libncurses-dev libgdbm-dev uuid-dev python3-tk tk-dev libcrypt-dev && \
     ln -fs /usr/share/zoneinfo/$TZ /etc/localtime && \
     dpkg-reconfigure -f noninteractive tzdata && \
     (apt-get -y install --no-install-recommends \
@@ -86,11 +90,11 @@ RUN export MAKEFLAGS="-j $(nproc)" && \
 
 # [CEVS STEP 2] Post-build Scan & Gate
 RUN mkdir -p /tmp/artifact && \
-    trivy fs --format cyclonedx --output /tmp/artifact/python-${PYTHON_VERSION}-${TARGETARCH}.sbom.json ${PYTHON_INSTALL_DIR} || true
+    trivy fs --format cyclonedx --output /tmp/artifact/python-${PYTHON_VERSION}-${TARGETARCH}.sbom.json ${PYTHON_INSTALL_DIR}
 
-RUN trivy --download-db-only || true; \
-    trivy fs --format json --output /tmp/artifact/trivy-${PYTHON_VERSION}-${TARGETARCH}-vuln.json --scanners vuln ${PYTHON_INSTALL_DIR} || true && \
-    trivy fs --format json --output /tmp/artifact/trivy-${PYTHON_VERSION}-${TARGETARCH}-secret.json --scanners secret,misconfig ${PYTHON_INSTALL_DIR} || true
+RUN trivy image --download-db-only && \
+    trivy fs --format json --output /tmp/artifact/trivy-${PYTHON_VERSION}-${TARGETARCH}-vuln.json --scanners vuln ${PYTHON_INSTALL_DIR} && \
+    trivy fs --format json --output /tmp/artifact/trivy-${PYTHON_VERSION}-${TARGETARCH}-secret.json --scanners secret,misconfig ${PYTHON_INSTALL_DIR}
 
 # Copy Enhanced Gate Script with Logging
 COPY trivy-gate.sh /usr/local/bin/trivy-gate.sh
@@ -99,8 +103,7 @@ RUN chmod +x /usr/local/bin/trivy-gate.sh
 # Run the Gate and Capture Log
 # We pipe to 'tee' to save stdout to a file AND show it in console.
 # Because SHELL is set to pipefail, if the gate fails, the build will fail.
-RUN FAIL_ON_CRITICAL=0 FAIL_ON_HIGH=0 FAIL_ON_MEDIUM=0 FAIL_ON_SECRET=0 \
-    /usr/local/bin/trivy-gate.sh /tmp/artifact/trivy-${PYTHON_VERSION}-${TARGETARCH}-vuln.json /tmp/artifact/trivy-gate-result.json /tmp/artifact/trivy-${PYTHON_VERSION}-${TARGETARCH}-secret.json 2>&1 | tee /tmp/artifact/trivy-gate.log || true
+RUN /usr/local/bin/trivy-gate.sh /tmp/artifact/trivy-${PYTHON_VERSION}-${TARGETARCH}-vuln.json /tmp/artifact/trivy-gate-result.json /tmp/artifact/trivy-${PYTHON_VERSION}-${TARGETARCH}-secret.json 2>&1 | tee /tmp/artifact/trivy-gate.log
 
 # Run Tests
 WORKDIR /python-versions/tests

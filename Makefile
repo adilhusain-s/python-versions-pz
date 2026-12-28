@@ -19,10 +19,12 @@ else
 endif
 
 # Versioning
-PYTHON_VERSION          ?= 3.13.3
-ACTIONS_PYTHON_VERSIONS ?= 3.15.0-alpha.5-21016111327
-POWERSHELL_VERSION      ?= v7.5.2
-POWERSHELL_NATIVE_VERSION ?= v7.4.0
+PYTHON_VERSION          ?= 3.15.0
+# Auto-resolve from upstream releases unless explicitly overridden.
+# To pin a specific tag: make ACTIONS_PYTHON_VERSIONS=3.14.4-25113653268 ...
+ACTIONS_PYTHON_VERSIONS ?= $(shell ./scripts/resolve-upstream-tag.sh $(PYTHON_VERSION))
+POWERSHELL_VERSION      ?= v7.6.4
+POWERSHELL_NATIVE_VERSION ?= v700.0.0
 UBUNTU_VERSION          ?= 24.04
 TRIVY_VERSION_FILE      ?= .trivyversion
 TRIVY_VERSION           ?= $(strip $(shell if [ -f "$(TRIVY_VERSION_FILE)" ]; then cat "$(TRIVY_VERSION_FILE)"; else echo v0.70.0; fi))
@@ -116,18 +118,18 @@ $(OUTPUT_DIR)/$(HOST_ARTIFACT_NAME): verify-trivy-version verify-trivy-checksums
 	
 	@# Copy Security Reports
 	$(Q)$(CONTAINER_ENGINE) cp $(TEMP_CONTAINER_NAME):/tmp/artifact/python-$(PYTHON_VERSION)-$(ARCH).sbom.json \
-		$(abspath $(OUTPUT_DIR))/python-$(PYTHON_VERSION)-linux-$(UBUNTU_VERSION)-$(ARCH).sbom.json || echo "Warning: SBOM missing"
+		$(abspath $(OUTPUT_DIR))/python-$(PYTHON_VERSION)-linux-$(UBUNTU_VERSION)-$(ARCH).sbom.json
 	
 	$(Q)$(CONTAINER_ENGINE) cp $(TEMP_CONTAINER_NAME):/tmp/artifact/trivy-$(PYTHON_VERSION)-$(ARCH)-vuln.json \
-		$(abspath $(OUTPUT_DIR))/trivy-python-$(PYTHON_VERSION)-linux-$(UBUNTU_VERSION)-$(ARCH)-vuln.json || echo "Warning: Trivy Vuln report missing"
+		$(abspath $(OUTPUT_DIR))/trivy-python-$(PYTHON_VERSION)-linux-$(UBUNTU_VERSION)-$(ARCH)-vuln.json
 	
 	$(Q)$(CONTAINER_ENGINE) cp $(TEMP_CONTAINER_NAME):/tmp/artifact/trivy-$(PYTHON_VERSION)-$(ARCH)-secret.json \
-		$(abspath $(OUTPUT_DIR))/trivy-python-$(PYTHON_VERSION)-linux-$(UBUNTU_VERSION)-$(ARCH)-secret.json || echo "Warning: Trivy Secret report missing"
+		$(abspath $(OUTPUT_DIR))/trivy-python-$(PYTHON_VERSION)-linux-$(UBUNTU_VERSION)-$(ARCH)-secret.json
 	
 	$(Q)$(CONTAINER_ENGINE) cp $(TEMP_CONTAINER_NAME):/tmp/artifact/trivy-gate-result.json \
-		$(abspath $(OUTPUT_DIR))/trivy-gate-result.json || echo "Warning: Trivy Gate result missing"
+		$(abspath $(OUTPUT_DIR))/trivy-gate-result.json
 	$(Q)$(CONTAINER_ENGINE) cp $(TEMP_CONTAINER_NAME):/tmp/artifact/trivy-gate.log \
-		$(abspath $(OUTPUT_DIR))/trivy-gate.log || echo "Warning: Gate Log missing"
+		$(abspath $(OUTPUT_DIR))/trivy-gate.log
 	
 	@# Cleanup
 	$(Q)$(CONTAINER_ENGINE) rm -f $(TEMP_CONTAINER_NAME) >/dev/null
@@ -160,7 +162,13 @@ update-trivy-pins:
 # 3. Build Base PowerShell Image
 powershell: $(PS_PREREQS)
 	@echo "--- Building PowerShell Base Image ---"
-	$(Q)cd $(PS_DIR) && $(CONTAINER_ENGINE) build \
+	$(Q)cd $(PS_DIR) && \
+		secret_flags=""; \
+		if [ -n "$${GITHUB_TOKEN:-}" ]; then \
+			secret_flags="--secret id=github_token,env=GITHUB_TOKEN"; \
+		fi; \
+		DOCKER_BUILDKIT=1 $(CONTAINER_ENGINE) build \
+			$$secret_flags \
 		--network=host \
 		--build-arg POWERSHELL_VERSION=$(POWERSHELL_VERSION) \
 		--build-arg POWERSHELL_NATIVE_VERSION=$(POWERSHELL_NATIVE_VERSION) \
