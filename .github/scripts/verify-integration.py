@@ -62,6 +62,10 @@ def dispatch(mode):
     actual = wait(mode, status, 480)
     if actual != expected:
         raise RuntimeError(f'{mode}: expected {expected}, got {actual}')
+    if mode in ('partial', 'empty'):
+        jobs = api(f'actions/runs/{rid}/jobs')['jobs']
+        if not any(job['name'].endswith('/ publish') and job['conclusion'] == 'success' for job in jobs):
+            raise RuntimeError(f'Publisher failed in {mode} probe')
     # A workflow dispatched by GITHUB_TOKEN does not reliably emit another workflow_run.
     # Invoke the same listener with the actual completed run, using no extra credentials.
     if os.getenv('GITHUB_ACTIONS') == 'true' and actual != 'cancelled':
@@ -107,7 +111,7 @@ def main():
     if releases():
         raise RuntimeError('Empty release created')
     expect(dispatch('partial'), 5, 1)
-    release, = releases()
+    release, = wait('partial release visibility', releases)
     names = {item['name'] for item in release['assets']}
     if not release['prerelease'] or len(names) != 6 or f'python-{TAG}-linux-24.04-ppc64le.tar.gz' not in names:
         raise RuntimeError('Unexpected partial release contents')
