@@ -125,6 +125,9 @@ def test_stage_checks_gate_and_separates_reports(tmp_path):
                        f"trivy-{stem}-secret.json", "trivy-gate.log"):
             (folder / report).write_text("{}")
         (folder / "trivy-gate-result.json").write_text('{"block":false}')
+    assert len(stage(folder, dest, TAG, folder.name)) == 1
+    with pytest.raises(ValueError, match="directory"):
+        stage(folder, dest, TAG, "python-tar-wrong-architecture")
     assert len(stage(root, dest, TAG)) == 2
     assert len(list(dest.glob("*-trivy-gate.log"))) == 2
     (folder / "trivy-gate-result.json").write_text('{"block":true}')

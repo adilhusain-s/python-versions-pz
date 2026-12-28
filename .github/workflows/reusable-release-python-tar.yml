@@ -23,8 +23,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
-            jq -s --arg prefix "python-tar-$TAG-" '[.[].artifacts[] | select(.expired == false and (.name | startswith($prefix)))] | length')
+          artifacts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+            jq -s --arg prefix "python-tar-$TAG-" '[.[].artifacts[] | select(.expired == false and (.name | startswith($prefix))) | .name]')
+          count=$(jq length <<< "$artifacts")
+          if [[ "$count" == 1 ]]; then
+            single=$(jq -r '.[0]' <<< "$artifacts")
+            [[ "$single" =~ ^python-tar-[a-zA-Z0-9.-]+$ ]]
+            echo "single=$single" >> "$GITHUB_OUTPUT"
+          fi
           echo "count=$count" >> "$GITHUB_OUTPUT"
           if [[ "$count" == 0 ]]; then
             echo "No successful builds for $TAG. Skipping publication." >> "$GITHUB_STEP_SUMMARY"
@@ -38,6 +44,7 @@ jobs:
       - name: Validate tarballs and security reports
         if: steps.artifacts.outputs.count != '0'
         env:
+          SINGLE_ARTIFACT: ${{ steps.artifacts.outputs.single }}
           EXPECTED: ${{ steps.artifacts.outputs.count }}
         run: python3 .github/scripts/stage_release.py
       - uses: softprops/action-gh-release@v3

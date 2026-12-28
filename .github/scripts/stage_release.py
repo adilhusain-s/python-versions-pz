@@ -8,14 +8,19 @@ import shutil
 from generate_partial_manifest import parse_filename
 
 
-def stage(root, dest, tag):
+def stage(root, dest, tag, single_artifact=None):
     staged = []
-    for archive in sorted(root.glob("*/*.tar.gz")):
+    # download-artifact v8 extracts a single match directly into the root.
+    archives = sorted(root.glob("*/*.tar.gz"))
+    if single_artifact:
+        archives.extend(root.glob("*.tar.gz"))
+    for archive in archives:
         parsed = parse_filename(archive.name)
         if not parsed or parsed["version"] != tag:
             raise ValueError(f"Unexpected archive: {archive}")
         cell = f"{tag}-{parsed['arch']}-{parsed['platform_version']}"
-        if archive.parent.name != f"python-tar-{cell}":
+        artifact_name = single_artifact if archive.parent == root else archive.parent.name
+        if artifact_name != f"python-tar-{cell}":
             raise ValueError(f"Unexpected artifact directory: {archive}")
         subprocess.run(["tar", "-tzf", archive], stdout=subprocess.DEVNULL, check=True)
         stem = archive.name.removesuffix(".tar.gz")
@@ -38,7 +43,7 @@ def stage(root, dest, tag):
 
 
 if __name__ == "__main__":
-    cells = stage(Path("artifact"), Path("publish"), os.environ["TAG"])
+    cells = stage(Path("artifact"), Path("publish"), os.environ["TAG"], os.getenv("SINGLE_ARTIFACT"))
     if not cells or len(cells) != int(os.environ["EXPECTED"]):
         raise SystemExit("Expected exactly one validated tarball per build artifact")
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
