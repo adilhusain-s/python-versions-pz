@@ -1,0 +1,57 @@
+name: Fork architecture integration
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  architecture:
+    if: github.repository == 'adilhusain-s/python-versions-pz'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: ppc64le
+            host: powerpc64le-linux-gnu
+          - arch: s390x
+            host: s390x-linux-gnu
+    env:
+      ARCH: ${{ matrix.arch }}
+      HOST: ${{ matrix.host }}
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13.13'
+      - name: Install cross compiler and emulator
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y "gcc-$HOST" "libc6-dev-${ARCH/ppc64le/ppc64el}-cross" qemu-user
+      - name: Verify and execute the fork's released Python under emulation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="python-3.14.3-linux-24.04-$ARCH.tar.gz"
+          digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/3.14.3" --jq ".assets[] | select(.name == \"$file\") | .digest")
+          gh release download 3.14.3 --repo "$GITHUB_REPOSITORY" --pattern "$file"
+          echo "${digest#sha256:}  $file" | sha256sum -c -
+          mkdir unpacked
+          tar -xzf "$file" -C unpacked
+          binary=$(find unpacked -path '*/bin/python3.14' -print -quit)
+          file "$binary"
+          prefix=$(realpath "$(dirname "$binary")/..")
+          "qemu-$ARCH" -L "/usr/$HOST" -E "LD_LIBRARY_PATH=$prefix/lib" -E "PYTHONHOME=$prefix" "$binary" -S -c \
+            'import sys,os; print(sys.version,os.uname()); assert os.uname().machine==os.environ["ARCH"] and sys.version_info[:3]==(3,14,3)'
+      - name: Cross-compile CPython and execute the resulting binary
+        if: "!cancelled()"
+        run: |
+          curl -fsSL --retry 2 https://www.python.org/ftp/python/3.13.13/Python-3.13.13.tar.xz -o python.tar.xz
+          tar -xf python.tar.xz
+          cd Python-3.13.13
+          export ac_cv_file__dev_ptmx=yes ac_cv_file__dev_ptc=no
+          ./configure --build="$(./config.guess)" --host="$HOST" --with-build-python="$(which python3.13)" \
+            --disable-test-modules --without-ensurepip CFLAGS=-O1
+          make -j"$(nproc)" python
+          file python
+          "qemu-$ARCH" -L "/usr/$HOST" ./python -S -c \
+            'import sys,os; print(sys.version,os.uname()); assert os.uname().machine==os.environ["ARCH"] and sys.version_info[:3]==(3,13,13)'
