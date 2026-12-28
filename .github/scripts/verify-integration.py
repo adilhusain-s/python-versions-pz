@@ -62,6 +62,11 @@ def dispatch(mode):
     actual = wait(mode, status, 480)
     if actual != expected:
         raise RuntimeError(f'{mode}: expected {expected}, got {actual}')
+    # A workflow dispatched by GITHUB_TOKEN does not reliably emit another workflow_run.
+    # Invoke the same listener with the actual completed run, using no extra credentials.
+    if os.getenv('GITHUB_ACTIONS') == 'true' and actual != 'cancelled':
+        api('actions/workflows/ci-incidents.yml/dispatches', 'POST',
+            ref='main', inputs={'probe_id': str(rid)})
     return rid
 
 

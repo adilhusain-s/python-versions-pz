@@ -1,5 +1,11 @@
 name: Track CI failures
 on:
+  workflow_dispatch:
+    inputs:
+      probe_id:
+        description: Completed bot-dispatched integration probe on the fork
+        type: string
+        required: true
   workflow_run:
     workflows:
       - Release Matching Python Tags
@@ -22,7 +28,8 @@ jobs:
   track:
     if: >-
       vars.CI_INCIDENTS != 'false' &&
-      contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)
+      (contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion) ||
+       (github.event_name == 'workflow_dispatch' && github.repository == 'adilhusain-s/python-versions-pz' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
     concurrency:
       group: incidents-${{ github.event.workflow_run.workflow_id }}-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.event == 'pull_request' }}
@@ -35,6 +42,17 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts
       - uses: actions/github-script@v8
+        env:
+          PROBE_ID: ${{ inputs.probe_id }}
         with:
           script: |
+            if (context.eventName === 'workflow_dispatch') {
+              const { data: run } = await github.rest.actions.getWorkflowRun({
+                ...context.repo, run_id: Number(process.env.PROBE_ID)
+              })
+              if (run.path !== '.github/workflows/simulate-ci-failure.yml' ||
+                  run.actor.login !== 'github-actions[bot]' || run.head_branch !== 'main' ||
+                  run.status !== 'completed') throw Error('Expected a completed fork integration probe')
+              context.payload.workflow_run = run
+            }
             await require('./.github/scripts/ci-incidents.cjs')({github, context})
